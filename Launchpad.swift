@@ -503,7 +503,8 @@ extension Array {
 
 // MARK: 창, 키, 단축키
 
-final class KeyWindow: NSWindow {
+// 앱을 앞으로 부르지 않는 패널이라 다른 앱 전체 화면 공간에서도 그 자리에 뜸
+final class KeyWindow: NSPanel {
     override var canBecomeKey: Bool { true } // 테두리 없는 창도 글자 입력을 받게
 }
 
@@ -576,8 +577,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let ev = NSAppleEventManager.shared().currentAppleEvent
         let atLogin = ev?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
 
-        window = KeyWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        window = KeyWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.level = .statusBar
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]   // 다른 앱 전체 화면 위에도 뜨게
+        window.hidesOnDeactivate = false
+        // 앱이 앞으로 안 나와서 다른 곳을 누르면 창 포커스가 빠지는 걸로 닫음(삭제 확인 창으로 넘어갈 땐 그대로)
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [unowned self] _ in
+            DispatchQueue.main.async { if NSApp.keyWindow == nil { hide() } }
+        }
         window.backgroundColor = .clear
         window.isOpaque = false
         let blur = NSVisualEffectView()
@@ -620,7 +627,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView?.subviews.first?.frame = window.contentView!.bounds
         window.alphaValue = 0
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
         NSAnimationContext.runAnimationGroup { $0.duration = 0.2; window.animator().alphaValue = 1 }
         withAnimation(.easeOut(duration: 0.2)) { m.shown = true }
     }

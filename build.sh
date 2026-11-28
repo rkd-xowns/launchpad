@@ -27,12 +27,26 @@ cat > $APP/Contents/Info.plist <<EOF
   <key>CFBundleExecutable</key><string>Launchpad</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleShortVersionString</key><string>1.1</string>
+  <key>CFBundleVersion</key><string>2</string>
   <key>NSAppleEventsUsageDescription</key><string>앱 스토어 앱을 휴지통으로 옮길 때 Finder에 맡깁니다.</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
 EOF
-codesign --force --sign - $APP
+# Developer ID 인증서가 있으면 공증용 서명(하드닝 런타임), 없으면 임시 서명
+ID=$(security find-identity -v -p codesigning | grep -o '"Developer ID Application[^"]*"' | head -1 | tr -d '"')
+if [ -n "$ID" ]; then
+  cat > build/ent.plist <<'ENT'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>com.apple.security.automation.apple-events</key><true/>
+</dict></plist>
+ENT
+  codesign --force --options runtime --timestamp --entitlements build/ent.plist --sign "$ID" $APP
+else
+  codesign --force --sign - $APP
+fi
 mkdir -p ~/Applications
 rm -rf ~/Applications/Launchpad.app && cp -R $APP ~/Applications/
 echo "설치됨: ~/Applications/Launchpad.app"
