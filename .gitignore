@@ -1,0 +1,5 @@
+build/
+backup/
+.DS_Store
+CLAUDE.md
+*.zip
