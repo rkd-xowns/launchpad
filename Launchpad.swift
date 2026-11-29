@@ -383,7 +383,9 @@ struct Tile: View {
             .scaleEffect(lifted ? 1.12 : 1)
             .opacity(lifted ? 0.9 : 1)
             .shadow(color: .black.opacity(lifted ? 0.35 : 0), radius: 12, y: 6)
-            .contentShape(Rectangle())
+            // 칸 전체가 아니라 아이콘+이름만 눌리게(빈틈을 누르면 닫히도록). 이름 줄 높이는 약 22pt
+            .contentShape(Path(CGRect(x: (g.cw - g.icon * 1.15) / 2, y: (g.ch - g.icon - 22) / 2,
+                                      width: g.icon * 1.15, height: g.icon + 22)))
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(ctx == nil ? "grid" : "folder"))
                 .onChanged { m.changed(e.key, ctx: ctx, $0, g) }
                 .onEnded { _ in m.ended(e.key, tap: tap) })
