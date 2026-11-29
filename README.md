@@ -25,4 +25,7 @@ macOS에서 사라진 예전 런치패드를 다시 만든 맥 앱입니다. 설
 ## 직접 빌드
 Xcode 명령줄 도구가 있으면 `./build.sh` 한 번으로 빌드·자체 점검 후 `~/Applications`에 설치됩니다.
 
+## 저작권
+Copyright (c) 2026 nadogaebal. All rights reserved. 개인 용도로 무료로 쓸 수 있고, 허락 없이 고치기·다시 배포하기·판매하기·코드 가져다 쓰기는 안 됩니다. 자세한 건 [LICENSE](LICENSE).
+
 문의: support@nadogaebal.com · https://nadogaebal.com/launchpad/

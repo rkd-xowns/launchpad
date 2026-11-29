@@ -3,7 +3,7 @@
 set -e
 cd "${0:A:h}"
 ./build.sh
-codesign -dv build/Launchpad.app 2>&1 | grep -q "Developer ID" || { echo "Developer ID 인증서 없음"; exit 1; }
+codesign -dvv build/Launchpad.app 2>&1 | grep -q "Developer ID" || { echo "Developer ID 인증서 없음"; exit 1; }
 rm -f Launchpad.zip
 ditto -c -k --keepParent build/Launchpad.app Launchpad.zip
 xcrun notarytool submit Launchpad.zip --keychain-profile notary --wait

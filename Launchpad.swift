@@ -1,3 +1,4 @@
+// Copyright (c) 2026 nadogaebal. All rights reserved. (LICENSE 참고)
 // 예전 macOS 런치패드: 전체 화면 7×5 격자, 쪽 넘김, 검색, 폴더, 끌어서 정리, 흔들기 모드·삭제, F4 단축키.
 import SwiftUI
 import AppKit
@@ -6,6 +7,7 @@ import simd
 import ServiceManagement
 
 let cols = 7, rows = 5, perPage = cols * rows
+let folderCols = 6, folderRows = 4   // 폴더 한 쪽에 6×4
 
 // 첫 화면 한 칸: 앱(path) 또는 폴더(name + apps)
 struct Entry: Codable, Identifiable {
@@ -78,7 +80,8 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
     var page = 0
     var selected = 0
     var editing = false
-    var openFolder: UUID?
+    var openFolder: UUID? { didSet { folderPage = 0 } }
+    var folderPage = 0
     var drag: Drag?
     var shown = false
     var persist = true
@@ -91,9 +94,18 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
             .map { Entry(path: $0) }
     }
     var pageCount: Int { max(1, (list.count + perPage - 1) / perPage) }
+    var folderPages: Int {
+        let n = entries.first { $0.id == openFolder }?.apps.count ?? 0
+        return max(1, (n + folderCols * folderRows - 1) / (folderCols * folderRows))
+    }
     func icon(_ p: String) -> NSImage { icons[p] ?? NSWorkspace.shared.icon(forFile: p) }
 
     func flip(_ d: Int) {
+        if openFolder != nil {   // 폴더가 열려 있으면 폴더 안 쪽을 넘김
+            let p = min(max(folderPage + d, 0), folderPages - 1)
+            if p != folderPage { withAnimation(.spring(duration: 0.35)) { folderPage = p } }
+            return
+        }
         let p = min(max(page + d, 0), pageCount - 1)
         if p != page { withAnimation(.spring(duration: 0.35)) { page = p } }
     }
@@ -228,7 +240,11 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
         guard let fi = entries.firstIndex(where: { $0.id == fid }) else { return }
         let inside = CGRect(origin: .zero, size: g.size).insetBy(dx: -30, dy: -80).contains(loc)
         drag?.out = !inside
-        guard inside, let (idx, _) = g.slot(loc, page: 0),
+        if inside, loc.x < 0 || loc.x > g.size.width {   // 폴더 양옆 가장자리로 끌면 옆 쪽으로
+            if Date().timeIntervalSince(lastEdgeFlip) > 0.7 { flip(loc.x < 0 ? -1 : 1); lastEdgeFlip = Date() }
+            return
+        }
+        guard inside, let (idx, _) = g.slot(loc, page: folderPage),
               let from = entries[fi].apps.firstIndex(of: path) else { return }
         move(&entries[fi].apps, from, min(idx, entries[fi].apps.count - 1))
     }
@@ -379,9 +395,11 @@ struct FolderPanel: View {
     let fid: UUID, main: Grid
     var body: some View {
         if let fi = m.entries.firstIndex(where: { $0.id == fid }) {
-            // shortcut: 폴더 안은 쪽 넘김 없이 줄만 늘어남, 앱이 40개를 넘으면 화면을 벗어남
+            // 한 쪽은 6×4까지, 넘치면 쪽을 나눔. 폴더 창이 화면을 넘치면 바깥 배치가 바뀌며 무한 반복으로 멈춤
             let apps = m.entries[fi].apps.map { Entry(path: $0) }
-            let g = Grid(cells: apps.count, cols: min(max(apps.count, 1), 6), cw: main.cw, ch: main.ch)
+            let g = Grid(cells: min(apps.count, folderCols * folderRows), cols: min(max(apps.count, 1), folderCols),
+                         cw: main.cw, ch: main.ch)
+            let dragging = m.drag?.moved == true && m.drag?.ctx == fid
                 VStack(spacing: 10) {
                     TextField("폴더 이름", text: $m.entries[fi].name)
                         .textFieldStyle(.plain).font(.system(size: 28, weight: .semibold))
@@ -389,13 +407,27 @@ struct FolderPanel: View {
                         .onSubmit { m.save() }
                     ZStack(alignment: .topLeading) {
                         ForEach(Array(apps.enumerated()), id: \.element.key) { i, e in
+                            // 끄는 중엔 잘라 내지 않고(끌어낸 아이콘이 잘려서) 다른 쪽 앱을 숨김
+                            let shown = !dragging || i / g.per == m.folderPage || m.lifted(e.key, fid) != nil
                             Tile(m: m, e: e, g: g, ctx: fid) { m.tapInFolder(e.path!) }
-                                .position(m.lifted(e.key, fid) ?? g.center(i, page: 0))
+                                .position(m.lifted(e.key, fid) ?? g.center(i, page: m.folderPage))
                                 .zIndex(m.lifted(e.key, fid) == nil ? 0 : 1)
+                                .opacity(shown ? 1 : 0).allowsHitTesting(shown)
                         }
                     }
                     .frame(width: g.size.width, height: g.size.height)
+                    // 평소엔 폴더 폭 밖을 잘라 쪽이 옆으로 밀려 들어오게 함(위아래는 안 자름)
+                    .mask { Rectangle().frame(width: dragging ? 100_000 : g.size.width, height: 100_000) }
                     .coordinateSpace(name: "folder")
+                    if m.folderPages > 1 {
+                        HStack(spacing: 10) {
+                            ForEach(0..<m.folderPages, id: \.self) { i in
+                                Circle().fill(.white.opacity(i == m.folderPage ? 0.9 : 0.35))
+                                    .frame(width: 8, height: 8)
+                                    .onTapGesture { m.flip(i - m.folderPage) }
+                            }
+                        }
+                    }
                 }
                 .padding(30)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 30))
@@ -521,18 +553,19 @@ func registerHotKey() {
 // MARK: 네 손가락 오므리기(열기)·벌리기(닫기)
 // 시스템은 이 오므리기를 앱에 알려 주지 않아서, 트랙패드 손가락 위치를 내부 기능(MultitouchSupport)으로 직접 읽음.
 struct PinchDetector {
-    var start: Float = 0
+    var lo: Float = 0, hi: Float = 0   // 네 손가락을 댄 뒤 가장 좁았던·넓었던 벌어짐
     var done = false
     // 손가락 4개(엄지 포함)일 때만 판단. true = 오므림, false = 벌림, nil = 아직 아님
+    // 처음 댄 순간이 아니라 그동안 가장 넓었던(좁았던) 때와 비교해서, 손가락을 대며 살짝 움직여도 놓치지 않음
     mutating func feed(_ pts: [SIMD2<Float>]) -> Bool? {
-        guard pts.count == 4 else { start = 0; done = false; return nil }
-        let n: Float = 4
-        let c = pts.reduce(SIMD2<Float>(), +) / n
-        let spread = pts.map { simd_distance($0, c) }.reduce(0, +) / n
-        if start == 0 { start = spread; return nil }
+        guard pts.count == 4 else { lo = 0; hi = 0; done = false; return nil }
+        let c = pts.reduce(SIMD2<Float>(), +) / 4
+        let spread = pts.map { simd_distance($0, c) }.reduce(0, +) / 4
+        if hi == 0 { lo = spread; hi = spread; return nil }
+        lo = min(lo, spread); hi = max(hi, spread)
         guard !done else { return nil }
-        if spread < start * 0.6 { done = true; return true }
-        if spread > start * 1.6 { done = true; return false }
+        if spread < hi * 0.75 { done = true; return true }
+        if spread > lo * 1.3 { done = true; return false }
         return nil
     }
 }
@@ -667,7 +700,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         default:
             // 트랙패드 두 손가락 쓸기·마우스 휠로 쪽 넘김. 관성 스크롤은 무시해서 한 번에 한 쪽만.
-            guard m.openFolder == nil, e.momentumPhase.isEmpty,
+            guard e.momentumPhase.isEmpty,
                   Date().timeIntervalSince(lastFlip) > 0.35 else { return nil }
             if e.phase == .began { acc = 0 }
             acc += e.scrollingDeltaX + e.scrollingDeltaY
@@ -711,12 +744,21 @@ func selfTest() {
     m.entries = [Entry(name: "폴더", apps: ["/a.app", "/b.app"]), Entry(name: "폴더", apps: ["/c.app", "/d.app"])]
     m.organize { cat[$0] }
     precondition(m.entries.count == 2, "이미 있는 폴더끼리는 안 합침")
+    m.entries = [Entry(name: "f", apps: (0..<30).map { "/\($0).app" })]
+    m.openFolder = m.entries[0].id
+    m.flip(1); m.flip(1)
+    precondition(m.folderPages == 2 && m.folderPage == 1 && m.page == 0, "폴더 안 쪽 넘기기")
+    m.openFolder = nil
+    precondition(m.folderPage == 0, "폴더 닫으면 첫 쪽으로")
     let g = Grid(size: CGSize(width: 700, height: 500), cols: 7, rows: 5, frac: 1)
     precondition(g.slot(CGPoint(x: 150, y: 140), page: 1)?.index == 43 && g.slot(CGPoint(x: 150, y: 140), page: 1)?.near == true, "칸 계산")
     var pd = PinchDetector()
     let wide: [SIMD2<Float>] = [[0.2, 0.2], [0.8, 0.2], [0.5, 0.8], [0.5, 0.1]], tight = wide.map { ($0 - [0.5, 0.4]) * 0.5 + [0.5, 0.4] }
     precondition(pd.feed(wide) == nil && pd.feed(tight) == true && pd.feed(tight) == nil, "네 손가락 오므리기는 한 번만")
     precondition(pd.feed([]) == nil && pd.feed(tight) == nil && pd.feed(wide) == false, "네 손가락 벌리기")
+    let mid = wide.map { ($0 - [0.5, 0.4]) * 0.72 + [0.5, 0.4] }, wider = wide.map { ($0 - [0.5, 0.4]) * 1.1 + [0.5, 0.4] }
+    precondition(pd.feed([]) == nil && pd.feed(wide) == nil && pd.feed(wider) == nil && pd.feed(mid) == true, "살짝 벌렸다 오므려도 잡음")
+    precondition(pd.feed([]) == nil && pd.feed(wide) == nil && pd.feed(wide.map { ($0 - [0.5, 0.4]) * 0.9 + [0.5, 0.4] }) == nil, "조금 움직인 건 무시")
     precondition(pd.feed([]) == nil && pd.feed(Array(wide.prefix(3))) == nil && pd.feed(Array(tight.prefix(3))) == nil, "세 손가락은 무시")
     print("selftest ok")
 }
