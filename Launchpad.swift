@@ -518,16 +518,17 @@ func registerHotKey() {
                         GetApplicationEventTarget(), 0, &ref)
 }
 
-// MARK: 세 손가락 오므리기(열기)·벌리기(닫기)
-// 시스템은 세 손가락 오므리기를 앱에 알려 주지 않아서, 트랙패드 손가락 위치를 내부 기능(MultitouchSupport)으로 직접 읽음.
+// MARK: 네 손가락 오므리기(열기)·벌리기(닫기)
+// 시스템은 이 오므리기를 앱에 알려 주지 않아서, 트랙패드 손가락 위치를 내부 기능(MultitouchSupport)으로 직접 읽음.
 struct PinchDetector {
     var start: Float = 0
     var done = false
-    // 손가락 3개일 때만 판단. true = 오므림, false = 벌림, nil = 아직 아님
+    // 손가락 4개(엄지 포함)일 때만 판단. true = 오므림, false = 벌림, nil = 아직 아님
     mutating func feed(_ pts: [SIMD2<Float>]) -> Bool? {
-        guard pts.count == 3 else { start = 0; done = false; return nil }
-        let c = (pts[0] + pts[1] + pts[2]) / 3
-        let spread = pts.map { simd_distance($0, c) }.reduce(0, +) / 3
+        guard pts.count == 4 else { start = 0; done = false; return nil }
+        let n: Float = 4
+        let c = pts.reduce(SIMD2<Float>(), +) / n
+        let spread = pts.map { simd_distance($0, c) }.reduce(0, +) / n
         if start == 0 { start = spread; return nil }
         guard !done else { return nil }
         if spread < start * 0.6 { done = true; return true }
@@ -713,10 +714,10 @@ func selfTest() {
     let g = Grid(size: CGSize(width: 700, height: 500), cols: 7, rows: 5, frac: 1)
     precondition(g.slot(CGPoint(x: 150, y: 140), page: 1)?.index == 43 && g.slot(CGPoint(x: 150, y: 140), page: 1)?.near == true, "칸 계산")
     var pd = PinchDetector()
-    let wide: [SIMD2<Float>] = [[0.2, 0.2], [0.8, 0.2], [0.5, 0.8]], tight = wide.map { ($0 - [0.5, 0.4]) * 0.5 + [0.5, 0.4] }
-    precondition(pd.feed(wide) == nil && pd.feed(tight) == true && pd.feed(tight) == nil, "세 손가락 오므리기는 한 번만")
-    precondition(pd.feed([]) == nil && pd.feed(tight) == nil && pd.feed(wide) == false, "세 손가락 벌리기")
-    precondition(pd.feed(Array(wide.prefix(2))) == nil, "두 손가락은 무시")
+    let wide: [SIMD2<Float>] = [[0.2, 0.2], [0.8, 0.2], [0.5, 0.8], [0.5, 0.1]], tight = wide.map { ($0 - [0.5, 0.4]) * 0.5 + [0.5, 0.4] }
+    precondition(pd.feed(wide) == nil && pd.feed(tight) == true && pd.feed(tight) == nil, "네 손가락 오므리기는 한 번만")
+    precondition(pd.feed([]) == nil && pd.feed(tight) == nil && pd.feed(wide) == false, "네 손가락 벌리기")
+    precondition(pd.feed([]) == nil && pd.feed(Array(wide.prefix(3))) == nil && pd.feed(Array(tight.prefix(3))) == nil, "세 손가락은 무시")
     print("selftest ok")
 }
 
