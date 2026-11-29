@@ -408,11 +408,12 @@ struct FolderPanel: View {
                     ZStack(alignment: .topLeading) {
                         ForEach(Array(apps.enumerated()), id: \.element.key) { i, e in
                             // 끄는 중엔 잘라 내지 않고(끌어낸 아이콘이 잘려서) 다른 쪽 앱을 숨김
-                            let shown = !dragging || i / g.per == m.folderPage || m.lifted(e.key, fid) != nil
+                            let here = i / g.per == m.folderPage || m.lifted(e.key, fid) != nil
+                            let shown = !dragging || here
                             Tile(m: m, e: e, g: g, ctx: fid) { m.tapInFolder(e.path!) }
                                 .position(m.lifted(e.key, fid) ?? g.center(i, page: m.folderPage))
                                 .zIndex(m.lifted(e.key, fid) == nil ? 0 : 1)
-                                .opacity(shown ? 1 : 0).allowsHitTesting(shown)
+                                .opacity(shown ? 1 : 0).allowsHitTesting(here)   // .mask는 그림만 자르고 누르기는 못 막음
                         }
                     }
                     .frame(width: g.size.width, height: g.size.height)
