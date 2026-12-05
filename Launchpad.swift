@@ -51,6 +51,8 @@ struct Drag {
     var moved = false
     var out = false
     var merge: UUID? = nil
+    var target: CGPoint? = nil   // merge 대상 칸 가운데
+    var sink = false             // 폴더로 빨려 들어가는 중
     var hover: Int? = nil   // 순서 바꾸기를 기다리는 칸
     let start = Date()
 }
@@ -75,7 +77,7 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
     var entries: [Entry] = []
     var names: [String: String] = [:]
     var icons: [String: NSImage] = [:]
-    var mas: Set<String> = []          // 앱 스토어에서 받은 앱(예전 런치패드도 이것만 지울 수 있었음)
+    var deletable: Set<String> = []    // 지울 수 있는 앱: 시스템 앱(/System, 읽기 전용)만 빼고 모두
     var query = "" { didSet { selected = 0; page = 0 } }
     var page = 0
     var selected = 0
@@ -133,7 +135,7 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
                 }
             }
         }
-        mas = Set(found.filter { fm.fileExists(atPath: $0 + "/Contents/_MASReceipt/receipt") })
+        deletable = Set(found.filter { !$0.hasPrefix("/System/") })
         if entries.isEmpty, persist, let d = UserDefaults.standard.data(forKey: "layout"),
            let e = try? JSONDecoder().decode([Entry].self, from: d) { entries = e }
         apply(installed: found)
@@ -197,6 +199,16 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
 
     func ended(_ key: String, tap: () -> Void) {
         guard let d = drag, d.key == key else { return }
+        // 폴더에 넣을 땐 제자리로 돌아가지 않고 대상 칸으로 작아지며 빨려 들어간 뒤 합침
+        if d.moved, d.ctx == nil, let t = d.merge, let c = d.target {
+            withAnimation(.easeIn(duration: 0.2)) { drag!.loc = c; drag!.sink = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                guard let s = self else { return }
+                withAnimation(.spring(duration: 0.35, bounce: 0.3)) { s.drag = nil; s.merge(key, into: t) }
+                s.save()
+            }
+            return
+        }
         withAnimation(.spring(duration: 0.35, bounce: 0.2)) { drag = nil }   // 놓으면 제자리로 미끄러져 들어감
         if !d.moved {
             if Date().timeIntervalSince(d.start) < 0.5 { tap() }
@@ -204,8 +216,6 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
         }
         if let fid = d.ctx {
             if d.out { moveOut(key, from: fid) }
-        } else if let t = d.merge {
-            withAnimation(.spring(duration: 0.3)) { merge(key, into: t) }
         }
         save()
     }
@@ -220,18 +230,19 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
               let (idx, near) = g.slot(loc, page: page) else { return }
         if near, idx < entries.count, idx != from, entries[from].path != nil {
             drag?.merge = entries[idx].id
+            drag?.target = g.center(idx, page: page)
             drag?.hover = nil
             return
         }
-        // 지나가기만 할 땐 안 비킴: 한 칸 위에 0.3초 머물러야 순서를 바꿈(폴더에 넣으러 가는 길에 피하지 않게)
+        // 지나가기만 할 땐 안 비킴: 한 칸 위에 0.2초 머물러야 순서를 바꿈(폴더에 넣으러 가는 길에 피하지 않게)
         let to = min(idx, entries.count - 1)
         guard to != from else { drag?.hover = nil; return }
         guard drag?.hover != to else { return }
         drag?.hover = to
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             guard let s = self, s.drag?.key == key, s.drag?.hover == to, s.drag?.merge == nil,
                   let f = s.entries.firstIndex(where: { $0.key == key }) else { return }
-            s.move(&s.entries, f, to)
+            withAnimation(.smooth(duration: 0.4)) { s.move(&s.entries, f, to) }
             s.drag?.hover = nil
         }
     }
@@ -246,7 +257,7 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
         }
         guard inside, let (idx, _) = g.slot(loc, page: folderPage),
               let from = entries[fi].apps.firstIndex(of: path) else { return }
-        move(&entries[fi].apps, from, min(idx, entries[fi].apps.count - 1))
+        withAnimation(.smooth(duration: 0.4)) { move(&entries[fi].apps, from, min(idx, entries[fi].apps.count - 1)) }
     }
 
     // 끄는 중인 아이콘이면 손가락 위치, 아니면 nil
@@ -255,9 +266,10 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
         return d.loc
     }
 
+    // 애니메이션은 부르는 쪽에서 감쌈: inout은 함수가 끝난 뒤에 써 넣어서 여기서 감싸면 애니메이션이 안 걸림
     func move<T>(_ a: inout [T], _ from: Int, _ to: Int) {
         guard from != to else { return }
-        withAnimation(.spring(duration: 0.3)) { a.insert(a.remove(at: from), at: to) }
+        a.insert(a.remove(at: from), at: to)
     }
 
     // 앱을 다른 앱 위에 놓으면 폴더가 생기고, 폴더 위에 놓으면 들어감
@@ -290,16 +302,11 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
     func tapInFolder(_ p: String) { editing ? (editing = false) : launch(p) }
 
     func trash(_ p: String) {
-        let a = NSAlert()
-        a.messageText = "‘\(names[p] ?? "")’ 앱을 삭제할까요?"
-        a.informativeText = "휴지통으로 옮겨집니다."
-        a.addButton(withTitle: "삭제")
-        a.addButton(withTitle: "취소")
-        a.window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        // 확인 창 없음: 휴지통이라 되살릴 수 있고, 확인 창이 런치패드 창(.statusBar) 뒤로 숨었음
         NSWorkspace.shared.recycle([URL(fileURLWithPath: p)]) { _, err in
             DispatchQueue.main.async {
                 if err != nil {  // 앱 스토어 앱은 관리자 소유라 Finder에 맡겨 암호를 묻게 함
+                    (NSApp.delegate as? AppDelegate)?.hide()  // 암호 창이 런치패드 뒤에 가리지 않게
                     let esc = p.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
                     var e: NSDictionary?
                     NSAppleScript(source: "tell application \"Finder\" to delete (POSIX file \"\(esc)\" as alias)")?
@@ -316,12 +323,24 @@ func launch(_ p: String) {
     (NSApp.delegate as? AppDelegate)?.hide()
 }
 
+// 독 설정(persistent-apps) 끝에 앱을 더하고 독을 다시 띄움. 이미 있으면 안 더함
+func addToDock(_ p: String) {
+    let d = UserDefaults(suiteName: "com.apple.dock")!
+    var apps = d.array(forKey: "persistent-apps") as? [[String: Any]] ?? []
+    let url = URL(fileURLWithPath: p).absoluteString
+    let has = apps.contains { (($0["tile-data"] as? [String: Any])?["file-data"] as? [String: Any])?["_CFURLString"] as? String == url }
+    guard !has else { return }
+    apps.append(["tile-data": ["file-data": ["_CFURLString": url, "_CFURLStringType": 15]], "tile-type": "file-tile"])
+    d.set(apps, forKey: "persistent-apps"); d.synchronize()
+    Process.launchedProcess(launchPath: "/usr/bin/killall", arguments: ["Dock"])
+}
+
 // MARK: 화면
 
 struct FolderIcon: View {
     let apps: [String], m: Model, size: CGFloat
     var body: some View {
-        let s = size * 0.22, gap = size * 0.04
+        let s = size * 0.19, gap = size * 0.05  // 가장자리 여백 ~0.09: 둥근 모서리에 안 붙게
         RoundedRectangle(cornerRadius: size * 0.22).fill(.white.opacity(0.25))
             .frame(width: size * 0.85, height: size * 0.85)
             .overlay(
@@ -351,7 +370,7 @@ struct TileFace: View {
                     } else {
                         FolderIcon(apps: e.apps, m: m, size: g.icon)
                     }
-                    if m.editing, let p = e.path, m.mas.contains(p) {
+                    if m.editing, let p = e.path, m.deletable.contains(p) {
                         Button { m.trash(p) } label: {
                             Image(systemName: "xmark.circle.fill").font(.system(size: 22))
                                 .symbolRenderingMode(.palette).foregroundStyle(.black, .white.opacity(0.9))
@@ -377,11 +396,12 @@ struct Tile: View {
     let tap: () -> Void
     var body: some View {
         let lifted = m.drag?.moved == true && m.drag?.key == e.key
+        let sink = lifted && m.drag?.sink == true
         let pressed = m.drag?.key == e.key && m.drag?.moved == false
         TileFace(m: m, e: e, g: g)
             .brightness(pressed ? -0.3 : 0)
-            .scaleEffect(lifted ? 1.12 : 1)
-            .opacity(lifted ? 0.9 : 1)
+            .scaleEffect(sink ? 0.35 : lifted ? 1.12 : 1)
+            .opacity(sink ? 0 : lifted ? 0.9 : 1)
             .shadow(color: .black.opacity(lifted ? 0.35 : 0), radius: 12, y: 6)
             // 칸 전체가 아니라 아이콘+이름만 눌리게(빈틈을 누르면 닫히도록). 이름 줄 높이는 약 22pt
             .contentShape(Path(CGRect(x: (g.cw - g.icon * 1.15) / 2, y: (g.ch - g.icon - 22) / 2,
@@ -389,6 +409,13 @@ struct Tile: View {
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(ctx == nil ? "grid" : "folder"))
                 .onChanged { m.changed(e.key, ctx: ctx, $0, g) }
                 .onEnded { _ in m.ended(e.key, tap: tap) })
+            .contextMenu {
+                if let p = e.path {
+                    Button("독에 추가") { addToDock(p) }
+                    Button("Finder에서 보기") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
+                    if m.deletable.contains(p) { Divider(); Button("휴지통으로 옮기기") { m.trash(p) } }
+                }
+            }
     }
 }
 
@@ -618,9 +645,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.level = .statusBar
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]   // 다른 앱 전체 화면 위에도 뜨게
         window.hidesOnDeactivate = false
-        // 앱이 앞으로 안 나와서 다른 곳을 누르면 창 포커스가 빠지는 걸로 닫음(삭제 확인 창으로 넘어갈 땐 그대로)
+        // 앱이 앞으로 안 나와서 다른 곳을 누르면 창 포커스가 빠지는 걸로 닫음
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [unowned self] _ in
-            DispatchQueue.main.async { if NSApp.keyWindow == nil { hide() } }
+            DispatchQueue.main.async { if NSApp.keyWindow == nil { self.hide() } }
         }
         window.backgroundColor = .clear
         window.isOpaque = false
