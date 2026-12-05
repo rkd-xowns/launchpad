@@ -27,9 +27,9 @@ cat > $APP/Contents/Info.plist <<EOF
   <key>CFBundleExecutable</key><string>Launchpad</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.4</string>
+  <key>CFBundleShortVersionString</key><string>1.5</string>
   <key>NSHumanReadableCopyright</key><string>Copyright © 2026 nadogaebal. All rights reserved.</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleVersion</key><string>6</string>
   <key>NSAppleEventsUsageDescription</key><string>앱 스토어 앱을 휴지통으로 옮길 때 Finder에 맡깁니다.</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
@@ -51,3 +51,6 @@ fi
 mkdir -p ~/Applications
 rm -rf ~/Applications/Launchpad.app && cp -R $APP ~/Applications/
 echo "설치됨: ~/Applications/Launchpad.app"
+# 실행 중인 옛 판을 새 판으로 바꿔 띄움(안 하면 고친 게 안 보임)
+pkill -f "$HOME/Applications/Launchpad.app/Contents/MacOS/Launchpad" && sleep 0.5
+open -g ~/Applications/Launchpad.app

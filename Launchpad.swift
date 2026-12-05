@@ -81,7 +81,8 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
     var query = "" { didSet { selected = 0; page = 0 } }
     var page = 0
     var selected = 0
-    var editing = false
+    var editing = false { didSet { if !editing { picked = [] } } }
+    var picked: Set<String> = []   // ⌘+클릭으로 고른 앱
     var openFolder: UUID? { didSet { folderPage = 0 } }
     var folderPage = 0
     var drag: Drag?
@@ -105,16 +106,16 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
     func flip(_ d: Int) {
         if openFolder != nil {   // 폴더가 열려 있으면 폴더 안 쪽을 넘김
             let p = min(max(folderPage + d, 0), folderPages - 1)
-            if p != folderPage { withAnimation(.spring(duration: 0.35)) { folderPage = p } }
+            if p != folderPage { withAnimation(.spring(duration: 0.25)) { folderPage = p } }
             return
         }
         let p = min(max(page + d, 0), pageCount - 1)
-        if p != page { withAnimation(.spring(duration: 0.35)) { page = p } }
+        if p != page { withAnimation(.spring(duration: 0.25)) { page = p } }
     }
     func moveSel(_ d: Int) {
         guard !list.isEmpty else { return }
         selected = min(max(selected + d, 0), list.count - 1)
-        if selected / perPage != page { withAnimation(.spring(duration: 0.35)) { page = selected / perPage } }
+        if selected / perPage != page { withAnimation(.spring(duration: 0.25)) { page = selected / perPage } }
     }
 
     // 설치된 앱을 다시 읽어 배치에 반영: 지워진 앱은 빼고 새 앱은 끝에 붙임
@@ -173,6 +174,20 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
         }
         out.removeAll { $0.path == nil && $0.apps.isEmpty }
         withAnimation(.spring(duration: 0.4)) { entries = out; page = min(page, pageCount - 1) }
+        save()
+    }
+
+    // 고른 앱을 한 폴더로 묶음: 폴더는 처음 고른 칸 자리에 생김
+    func groupPicked() {
+        let ps = entries.compactMap { $0.path }.filter { picked.contains($0) }
+        guard ps.count > 1, let at = entries.firstIndex(where: { $0.path == ps[0] }) else { return }
+        let name = ps.lazy.compactMap { category($0) }.first ?? "폴더"
+        withAnimation(.spring(duration: 0.4)) {
+            entries.removeAll { $0.path.map(picked.contains) == true }
+            entries.insert(Entry(name: name, apps: ps), at: min(at, entries.count))
+            picked = []
+            page = min(page, pageCount - 1)
+        }
         save()
     }
 
@@ -295,6 +310,10 @@ func folderName(_ a: String, _ b: String) -> String { category(a) ?? category(b)
 
     func tapMain(_ e: Entry) {
         if !query.isEmpty, let p = e.path { launch(p) }
+        else if let p = e.path, NSEvent.modifierFlags.contains(.command) {
+            editing = true
+            if !picked.insert(p).inserted { picked.remove(p) }
+        }
         else if e.path == nil { openFolder = e.id }
         else if editing { editing = false }
         else { launch(e.path!) }
@@ -369,6 +388,14 @@ struct TileFace: View {
                         Image(nsImage: m.icon(p)).resizable().frame(width: g.icon, height: g.icon)
                     } else {
                         FolderIcon(apps: e.apps, m: m, size: g.icon)
+                    }
+                    if let p = e.path, m.picked.contains(p) {
+                        RoundedRectangle(cornerRadius: g.icon * 0.22).fill(.white.opacity(0.3))
+                            .frame(width: g.icon * 1.05, height: g.icon * 1.05)
+                            .frame(width: g.icon, height: g.icon)
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 22))
+                            .symbolRenderingMode(.palette).foregroundStyle(.white, .blue)
+                            .frame(width: g.icon, height: g.icon, alignment: .bottomTrailing)
                     }
                     if m.editing, let p = e.path, m.deletable.contains(p) {
                         Button { m.trash(p) } label: {
@@ -489,13 +516,21 @@ struct LaunchView: View {
             .background(.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.25)))
             // 흔들기 모드일 때만 보이는 자동 정리 버튼
-            .overlay(alignment: .trailing) {
+            .overlay(alignment: .leading) {
                 if m.editing && m.query.isEmpty {
-                    Button("폴더 자동 정리") { m.organize() }
-                        .buttonStyle(.plain).foregroundStyle(.white)
-                        .padding(.vertical, 5).padding(.horizontal, 10)
-                        .background(.white.opacity(0.2), in: Capsule())
-                        .fixedSize().offset(x: 150)
+                    HStack(spacing: 8) {
+                        if m.picked.count > 1 {
+                            Button("\(m.picked.count)개 폴더로 묶기") { m.groupPicked() }
+                                .buttonStyle(.plain).foregroundStyle(.white)
+                                .padding(.vertical, 5).padding(.horizontal, 10)
+                                .background(.blue.opacity(0.7), in: Capsule())
+                        }
+                        Button("폴더 자동 정리") { m.organize() }
+                            .buttonStyle(.plain).foregroundStyle(.white)
+                            .padding(.vertical, 5).padding(.horizontal, 10)
+                            .background(.white.opacity(0.2), in: Capsule())
+                    }
+                    .fixedSize().offset(x: 250)
                 }
             }
             .padding(.top, 50).padding(.bottom, 30)
@@ -636,6 +671,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
     var acc: CGFloat = 0
     var lastFlip = Date.distantPast
+    var menuOpen = false
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let ev = NSAppleEventManager.shared().currentAppleEvent
@@ -647,7 +683,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.hidesOnDeactivate = false
         // 앱이 앞으로 안 나와서 다른 곳을 누르면 창 포커스가 빠지는 걸로 닫음
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [unowned self] _ in
-            DispatchQueue.main.async { if NSApp.keyWindow == nil { self.hide() } }
+            DispatchQueue.main.async { if NSApp.keyWindow == nil && !self.menuOpen { self.hide() } }
+        }
+        // 우클릭 메뉴가 뜨면 창 포커스가 잠깐 빠져서 런치패드가 닫혔음: 메뉴가 떠 있는 동안은 안 닫음
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [unowned self] _ in menuOpen = true }
+        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [unowned self] _ in
+            menuOpen = false
+            window.makeKey()
         }
         window.backgroundColor = .clear
         window.isOpaque = false
@@ -689,6 +731,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main!
         window.setFrame(screen.frame, display: true)
         window.contentView?.subviews.first?.frame = window.contentView!.bounds
+        // 일반 앱의 메뉴 창은 다른 앱 전체 화면 위에 못 떠서 우클릭 메뉴가 바로 닫힘: 떠 있는 동안만 보조 앱으로
+        NSApp.setActivationPolicy(.accessory)
         window.alphaValue = 0
         window.makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { $0.duration = 0.2; window.animator().alphaValue = 1 }
@@ -701,6 +745,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; window.animator().alphaValue = 0 }) { [self] in
             guard !m.shown else { return }
             window.orderOut(nil)
+            NSApp.setActivationPolicy(.regular)
             m.query = ""; m.editing = false; m.openFolder = nil; m.drag = nil
             m.save()
             if NSApp.isActive { NSApp.hide(nil) }
@@ -731,10 +776,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         default:
             // 트랙패드 두 손가락 쓸기·마우스 휠로 쪽 넘김. 관성 스크롤은 무시해서 한 번에 한 쪽만.
             guard e.momentumPhase.isEmpty,
-                  Date().timeIntervalSince(lastFlip) > 0.35 else { return nil }
+                  Date().timeIntervalSince(lastFlip) > 0.2 else { return nil }
             if e.phase == .began { acc = 0 }
             acc += e.scrollingDeltaX + e.scrollingDeltaY
-            if abs(acc) > (e.hasPreciseScrollingDeltas ? 40 : 1) {
+            if abs(acc) > (e.hasPreciseScrollingDeltas ? 15 : 1) {
                 m.flip(acc < 0 ? 1 : -1)
                 acc = 0
                 lastFlip = Date()
@@ -790,6 +835,9 @@ func selfTest() {
     precondition(pd.feed([]) == nil && pd.feed(wide) == nil && pd.feed(wider) == nil && pd.feed(mid) == true, "살짝 벌렸다 오므려도 잡음")
     precondition(pd.feed([]) == nil && pd.feed(wide) == nil && pd.feed(wide.map { ($0 - [0.5, 0.4]) * 0.9 + [0.5, 0.4] }) == nil, "조금 움직인 건 무시")
     precondition(pd.feed([]) == nil && pd.feed(Array(wide.prefix(3))) == nil && pd.feed(Array(tight.prefix(3))) == nil, "세 손가락은 무시")
+    m.entries = ["/a.app", "/b.app", "/c.app", "/d.app"].map { Entry(path: $0) }
+    m.picked = ["/d.app", "/b.app"]; m.groupPicked()
+    precondition(m.entries.count == 3 && m.entries[1].apps == ["/b.app", "/d.app"] && m.picked.isEmpty, "고른 앱 묶기")
     print("selftest ok")
 }
 
